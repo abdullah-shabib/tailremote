@@ -96,7 +96,18 @@ struct tr_input {
     bool mods_dirty;
     tr_xkb_t xkb;
     tr_input_hypr_t hypr;
+
+    /* xdg-desktop-portal RemoteDesktop backend (KDE Plasma, GNOME, ...) */
+    bool portal;
+    uint64_t portal_gen;     /* session generation the cached stream belongs to */
+    uint32_t portal_node;
+    double portal_w;
+    double portal_h;
+    uint8_t portal_synth[256]; /* modifiers synthesized from browser hints, per key */
 };
+
+/* Portal backend helpers (tr_input_wayland.c) */
+bool tr_input_portal_resolve_locked(struct tr_input *in);
 
 extern const struct wl_keyboard_listener tr_input_keyboard_listener;
 

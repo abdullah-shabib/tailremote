@@ -1,3 +1,4 @@
+#include "portal/tr_portal.h"
 #include "tr_capture.h"
 #include "tr_encoder.h"
 #include "host/tr_host.h"
@@ -5,6 +6,9 @@
 #include "tr_omarchy.h"
 #include "panel/tr_panel.h"
 #include "tr_tailscale.h"
+#include "tr_settings.h"
+
+#include <pthread.h>
 
 #include <arpa/inet.h>
 #include <ctype.h>
@@ -67,6 +71,7 @@ static void print_help(void) {
         "  tailremote panel [options]  Open the native Wayland / Omarchy Hub UI\n"
         "  tailremote up [options]     Start the TailRemote host server\n"
         "  tailremote status           Show Tailscale, display, encoder, and Omarchy status\n"
+        "  tailremote portal-setup     Approve screen sharing + remote control once (KDE Plasma, GNOME)\n"
         "  tailremote --version, -v    Print version\n"
         "  tailremote --help, -h       Show this help\n\n"
         "Options for 'panel':\n"
@@ -278,6 +283,12 @@ static void print_local_diagnostics(void) {
     bool has_wl_clip = has_executable_in_path("wl-copy") && has_executable_in_path("wl-paste");
     printf("Subsystems: pipewire=%s, wl-clipboard=%s\n",
            pw_state, has_wl_clip ? "ok" : "missing");
+    if (tr_portal_backend_active()) {
+        printf("Capture:    backend=portal (xdg-desktop-portal ScreenCast + RemoteDesktop), approval=%s\n",
+               tr_portal_has_restore_token() ? "saved" : "needed - run 'tailremote portal-setup' at the host");
+    } else {
+        printf("Capture:    backend=wlroots (screencopy + virtual pointer/keyboard)\n");
+    }
     printf("Logs:       journalctl --user -u tailremote-host.service -n 50 --no-pager\n");
 }
 
@@ -351,6 +362,12 @@ static const char *detect_platform_tag(const tr_jv_t *status_root) {
     }
     if (detect_hyprland()) {
         return "linux/hyprland";
+    }
+    if (tr_portal_backend_active()) {
+        const char *desktop = getenv("XDG_CURRENT_DESKTOP");
+        if (desktop && str_contains_ci(desktop, "kde")) return "linux/kde";
+        if (desktop && str_contains_ci(desktop, "gnome")) return "linux/gnome";
+        return "linux/portal";
     }
     return "linux/wayland";
 }
@@ -531,6 +548,59 @@ static int cmd_status(int argc, char **argv) {
     return 0;
 }
 
+static void *portal_first_run_thread(void *arg) {
+    (void)arg;
+    /* Re-validate the saved approval at startup (silent when the restore token is valid)
+     * so any permission dialog appears now, while someone is at the machine, instead of
+     * when a remote viewer connects. */
+    bool had_token = tr_portal_has_restore_token();
+    if (tr_portal_authorize(180000) == 0) {
+        printf(had_token ? "Screen sharing approval is valid.\n"
+                         : "Screen sharing and remote control approved; future sessions start without a prompt.\n");
+    } else {
+        char err[256];
+        tr_portal_last_error(err, sizeof(err));
+        fprintf(stderr, "Screen sharing is not approved (%s). Run 'tailremote portal-setup' at the host.\n",
+                err[0] ? err : "unknown error");
+    }
+    fflush(stdout);
+    fflush(stderr);
+    return NULL;
+}
+
+static int cmd_portal_setup(int argc, char **argv) {
+    bool force = false;
+    for (int i = 0; i < argc; ++i) {
+        if (strcmp(argv[i], "--force") == 0) force = true;
+    }
+    if (!tr_portal_backend_active()) {
+        printf("This desktop supports TailRemote's native capture; no portal approval is needed.\n");
+        return 0;
+    }
+    if (tr_portal_has_restore_token() && !force) {
+        printf("Already approved. Use --force to ask again.\n");
+        return 0;
+    }
+    if (force) {
+        char dir[512], path[600];
+        if (tr_settings_config_dir(dir, sizeof(dir))) {
+            snprintf(path, sizeof(path), "%s/portal-restore-token", dir);
+            unlink(path);
+        }
+    }
+    printf("A desktop dialog is asking to share your screen and allow remote control.\n"
+           "Select all screens, allow it, and tick any 'remember' / 'allow restore' option.\n");
+    fflush(stdout);
+    if (tr_portal_authorize(180000) != 0) {
+        char err[256];
+        tr_portal_last_error(err, sizeof(err));
+        fprintf(stderr, "Not approved: %s\n", err[0] ? err : "unknown error");
+        return 1;
+    }
+    printf("Approved. TailRemote viewers can now connect without a prompt on this machine.\n");
+    return 0;
+}
+
 static int cmd_up(int argc, char **argv) {
     tr_host_config_t cfg;
     memset(&cfg, 0, sizeof(cfg));
@@ -602,6 +672,17 @@ static int cmd_up(int argc, char **argv) {
     printf("  Viewer URL: %s\n", tr_host_url(host));
     if (cfg.direct_mode) {
         printf("  Auth Token: %s\n", tr_host_direct_token(host));
+    }
+    if (tr_portal_backend_active()) {
+        printf("  Capture:    xdg-desktop-portal (%s)\n",
+               tr_portal_has_restore_token() ? "approved" : "approval needed");
+        if (!tr_portal_has_restore_token()) {
+            printf("  Approve the screen sharing dialog on this machine to finish setup.\n");
+        }
+        pthread_t th;
+        if (pthread_create(&th, NULL, portal_first_run_thread, NULL) == 0) {
+            pthread_detach(th);
+        }
     }
     printf("Press Ctrl+C to stop.\n");
     fflush(stdout);
@@ -711,6 +792,9 @@ int main(int argc, char **argv) {
     }
     if (strcmp(argv[1], "up") == 0) {
         return cmd_up(argc - 2, argv + 2);
+    }
+    if (strcmp(argv[1], "portal-setup") == 0) {
+        return cmd_portal_setup(argc - 2, argv + 2);
     }
     fprintf(stderr, "Unknown command: %s\n\n", argv[1]);
     print_help();

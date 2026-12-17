@@ -1,3 +1,19 @@
+> [!NOTE]
+> **This is an unofficial fork of [LewisOrton/tailremote](https://github.com/LewisOrton/tailremote) that adds KDE Plasma (Wayland) support on Linux.**
+> Modified by [abdullah-shabib](https://github.com/abdullah-shabib) in December 2026: screen capture and remote input go through
+> xdg-desktop-portal (ScreenCast + RemoteDesktop) and PipeWire, so the Linux host no longer needs Hyprland.
+> Report problems with the KDE support here, not to the original project. Everything else below is the original README.
+>
+> **Install on an Arch-based distro (CachyOS, EndeavourOS, Arch) with KDE Plasma:**
+>
+> ```bash
+> curl -fsSL https://raw.githubusercontent.com/abdullah-shabib/tailremote/kde-support/install-kde.sh | bash
+> ```
+>
+> The script installs the dependencies, builds and installs the `tailremote` package, connects Tailscale,
+> asks KDE once for screen-sharing permission and starts TailRemote at every login. Run it again to update.
+> Known KDE limitations: no headless virtual display, and dropping files onto a specific window isn't supported.
+
 <div align="center">
 
 <br />

@@ -3,6 +3,8 @@
 #endif
 
 #include "tr_capture_internal.h"
+#include "tr_capture_portal.h"
+#include "portal/tr_portal.h"
 #include "wlr-screencopy-unstable-v1-client-protocol.h"
 
 #include <errno.h>
@@ -411,6 +413,17 @@ tr_capture_t *tr_capture_create(const char *display_id, int target_fps,
     cap->on_frame   = on_frame;
     cap->userdata   = userdata;
     atomic_init(&cap->active, false);
+    if (tr_portal_backend_active()) {
+        cap->portal = tr_capture_portal_create(cap->display_id, cap->target_fps, on_frame,
+                                               userdata, &cap->active);
+        if (!cap->portal) {
+            close(cap->wake_fd);
+            pthread_cond_destroy(&cap->mb_cv);
+            pthread_mutex_destroy(&cap->mb_mu);
+            free(cap);
+            return NULL;
+        }
+    }
     atomic_init(&cap->is_headless, is_headless_display_id(cap->display_id));
     cap->cursor_hidden_acquired = false;
     atomic_init(&cap->stop_req, false);
@@ -424,6 +437,14 @@ tr_capture_t *tr_capture_create(const char *display_id, int target_fps,
 int tr_capture_start(tr_capture_t *cap) {
     if (!cap || cap->started) {
         return -1;
+    }
+    if (cap->portal) {
+        tr_capture_wake_dpms();
+        if (tr_capture_portal_start(cap->portal) != 0) {
+            return -1;
+        }
+        cap->started = true;
+        return 0;
     }
     tr_capture_wake_dpms();
     atomic_store(&cap->stop_req, false);
@@ -441,6 +462,12 @@ void tr_capture_stop(tr_capture_t *cap) {
     if (!cap || !cap->started) {
         return;
     }
+    if (cap->portal) {
+        tr_capture_portal_stop(cap->portal);
+        atomic_store(&cap->active, false);
+        cap->started = false;
+        return;
+    }
     atomic_store(&cap->stop_req, true);
     atomic_store(&cap->active, false);
     wake_capture_thread(cap);
@@ -451,6 +478,11 @@ void tr_capture_stop(tr_capture_t *cap) {
 
 void tr_capture_set_show_cursor(tr_capture_t *cap, bool show) {
     if (!cap) {
+        return;
+    }
+    if (cap->portal) {
+        atomic_store(&cap->show_cursor, show);
+        tr_capture_portal_set_show_cursor(cap->portal, show);
         return;
     }
     bool changed = (atomic_exchange(&cap->show_cursor, show) != show);
@@ -465,6 +497,10 @@ void tr_capture_disable_dmabuf(tr_capture_t *cap) {
     if (!cap) {
         return;
     }
+    if (cap->portal) {
+        tr_capture_portal_disable_dmabuf(cap->portal);
+        return;
+    }
     if (!atomic_exchange(&cap->dmabuf_disabled, true)) {
         atomic_store(&cap->cursor_dirty, true);
         wake_capture_thread(cap);
@@ -473,6 +509,10 @@ void tr_capture_disable_dmabuf(tr_capture_t *cap) {
 
 void tr_capture_request_settle(tr_capture_t *cap) {
     if (!cap) {
+        return;
+    }
+    if (cap->portal) {
+        tr_capture_portal_request_settle(cap->portal);
         return;
     }
     atomic_store(&cap->settle_req, true);
@@ -484,6 +524,10 @@ void tr_capture_destroy(tr_capture_t *cap) {
         return;
     }
     tr_capture_stop(cap);
+    if (cap->portal) {
+        tr_capture_portal_destroy(cap->portal);
+        cap->portal = NULL;
+    }
     tr_capture_release_cursor_hide(cap);
     if (cap->wake_fd >= 0) {
         close(cap->wake_fd);

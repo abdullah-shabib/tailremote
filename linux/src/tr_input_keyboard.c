@@ -1,5 +1,6 @@
 #include "tr_input_keymap.h"
 #include "tr_input_wayland_internal.h"
+#include "portal/tr_portal.h"
 
 bool tr_input_key_bitset_get(const uint64_t bits[4], uint32_t keycode) {
     if (keycode >= 256) {
@@ -330,6 +331,47 @@ void tr_input_key(tr_input_t *in, const char *dom_code, bool down, uint8_t mods)
     }
 
     pthread_mutex_lock(&in->lock);
+    if (in->portal) {
+        /* The compositor tracks modifier/lock state from the keys themselves. */
+        const bool was_down = tr_input_key_bitset_get(in->pressed_keys, keycode);
+        if (down == was_down) {
+            /* Browser auto-repeat or a stray release: the compositor repeats held keys. */
+            pthread_mutex_unlock(&in->lock);
+            return;
+        }
+        tr_input_key_bitset_set(in->pressed_keys, keycode, down);
+        static const struct { uint8_t bit; uint32_t left; uint32_t right; } k_mods[] = {
+            { TR_MOD_SHIFT, TR_KEY_LEFTSHIFT, TR_KEY_RIGHTSHIFT },
+            { TR_MOD_CTRL,  TR_KEY_LEFTCTRL,  TR_KEY_RIGHTCTRL },
+            { TR_MOD_ALT,   TR_KEY_LEFTALT,   TR_KEY_RIGHTALT },
+            { TR_MOD_META,  TR_KEY_LEFTMETA,  TR_KEY_RIGHTMETA },
+        };
+        if (down && !is_modifier_keycode(keycode)) {
+            /* Soft keyboards and synthetic events carry modifiers only as hint bits:
+             * press any missing modifier around this key, released on its key-up. */
+            uint8_t synth = 0;
+            for (size_t i = 0; i < sizeof(k_mods) / sizeof(k_mods[0]); ++i) {
+                if ((mods & k_mods[i].bit) &&
+                    !tr_input_key_bitset_get(in->pressed_keys, k_mods[i].left) &&
+                    !tr_input_key_bitset_get(in->pressed_keys, k_mods[i].right)) {
+                    tr_portal_keyboard_keycode((int32_t)k_mods[i].left, true);
+                    synth |= k_mods[i].bit;
+                }
+            }
+            in->portal_synth[keycode] = synth;
+        }
+        tr_portal_keyboard_keycode((int32_t)keycode, down);
+        if (!down && in->portal_synth[keycode]) {
+            for (size_t i = 0; i < sizeof(k_mods) / sizeof(k_mods[0]); ++i) {
+                if (in->portal_synth[keycode] & k_mods[i].bit) {
+                    tr_portal_keyboard_keycode((int32_t)k_mods[i].left, false);
+                }
+            }
+            in->portal_synth[keycode] = 0;
+        }
+        pthread_mutex_unlock(&in->lock);
+        return;
+    }
     tr_input_sync_events_locked(in, false, true);
     if (in->vkbd && in->display) {
         const uint32_t ts = tr_input_now_ms();

@@ -3,6 +3,8 @@
 #endif
 
 #include "tr_capture_internal.h"
+#include "tr_capture_portal.h"
+#include "portal/tr_portal.h"
 #include "tr_json.h"
 #include "tr_proc.h"
 
@@ -26,6 +28,9 @@ static int run_hyprctl(const char *const argv[], char **out_buf, size_t *out_len
 int tr_capture_list_displays(tr_display_t *out, int max_out) {
     if (!out || max_out <= 0) {
         return -1;
+    }
+    if (tr_portal_backend_active()) {
+        return tr_capture_list_displays_wayland(out, max_out);
     }
 
     const char *argv[] = {"hyprctl", "-j", "monitors", NULL};
@@ -95,6 +100,13 @@ int tr_capture_ensure_headless(int width, int height, int fps, float scale,
     if (fps <= 0)    fps = 60;
     if (scale <= 0.0f) scale = 1.0f;
 
+    if (tr_portal_backend_active()) {
+        fprintf(stderr, "[capture] headless virtual displays are only available on Hyprland\n");
+        (void)out_name;
+        (void)out_cap;
+        return -1;
+    }
+
     const char *mon_name = "TAILREMOTE";
     tr_display_t list[TR_MAX_OUTPUTS];
     int n = tr_capture_list_displays(list, TR_MAX_OUTPUTS);
@@ -160,6 +172,9 @@ int tr_capture_ensure_headless(int width, int height, int fps, float scale,
 }
 
 int tr_capture_remove_headless(const char *name) {
+    if (tr_portal_backend_active()) {
+        return -1;
+    }
     const char *target = (name && name[0]) ? name : "TAILREMOTE";
     const char *argv[] = {"hyprctl", "output", "remove", target, NULL};
     return run_hyprctl(argv, NULL, NULL);
@@ -191,6 +206,13 @@ static bool json_has_dpms_off(const char *json, size_t json_len) {
 }
 
 void tr_capture_wake_dpms(void) {
+    if (tr_portal_backend_active()) {
+        /* KDE Plasma: turn displays back on if power management switched them off. */
+        const char *kde_argv[] = {"kscreen-doctor", "--dpms", "on", NULL};
+        int exit_code = -1;
+        (void)tr_proc_capture(kde_argv, TR_HYPRCTL_TIMEOUT_MS, 4096, false, NULL, NULL, &exit_code);
+        return;
+    }
     const char *argv_mon[] = {"hyprctl", "-j", "monitors", NULL};
     char *json = NULL;
     size_t json_len = 0;

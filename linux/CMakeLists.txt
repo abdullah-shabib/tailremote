@@ -16,7 +16,8 @@ pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
 pkg_check_modules(WAYLAND_PROTOCOLS REQUIRED wayland-protocols)
 pkg_get_variable(WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
 find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
-pkg_check_modules(PIPEWIRE QUIET IMPORTED_TARGET libpipewire-0.3)
+pkg_check_modules(PIPEWIRE REQUIRED IMPORTED_TARGET libpipewire-0.3)
+pkg_check_modules(LIBSYSTEMD REQUIRED IMPORTED_TARGET libsystemd)
 
 set(TR_WL_GENERATED_HDRS "")
 set(TR_WL_GENERATED_SRCS "")
@@ -49,6 +50,7 @@ tr_add_wayland_protocol("${CMAKE_CURRENT_SOURCE_DIR}/protocols/wlr-layer-shell-u
 tr_add_wayland_protocol("${CMAKE_CURRENT_SOURCE_DIR}/protocols/virtual-keyboard-unstable-v1.xml" "virtual-keyboard-unstable-v1")
 tr_add_wayland_protocol("${WAYLAND_PROTOCOLS_DIR}/unstable/idle-inhibit/idle-inhibit-unstable-v1.xml" "idle-inhibit-unstable-v1")
 tr_add_wayland_protocol("${WAYLAND_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml" "xdg-shell")
+tr_add_wayland_protocol("${WAYLAND_PROTOCOLS_DIR}/unstable/xdg-output/xdg-output-unstable-v1.xml" "xdg-output-unstable-v1")
 
 set(TR_SHARED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../shared")
 
@@ -112,6 +114,9 @@ set(TR_LINUX_SOURCES
   src/capture/tr_capture_hypr.c
   src/capture/tr_capture_displays.c
   src/capture/tr_capture_wayland.c
+  src/capture/tr_capture_portal.c
+  src/capture/tr_capture_displays_wl.c
+  src/portal/tr_portal.c
   src/encoder/tr_encoder_nvenc.c
   src/encoder/tr_encoder_nvenc_probe.c
   src/encoder/tr_encoder_vaapi.c
@@ -180,6 +185,7 @@ target_link_libraries(tailremote PRIVATE
   tailopus
   tailhttp
   PkgConfig::WAYLAND_CLIENT
+  PkgConfig::LIBSYSTEMD
   dl
   pthread
   m
@@ -319,6 +325,28 @@ if(BUILD_TESTING)
     pthread
   )
   add_test(NAME test_tailhttp_guards COMMAND test_tailhttp_guards)
+
+  # Manual (needs a live KDE/GNOME session): ./portal_smoke [seconds] [--move]
+  add_executable(portal_smoke
+    tests/portal_smoke.c
+    src/portal/tr_portal.c
+    src/capture/tr_capture_portal.c
+    src/capture/tr_capture_displays_wl.c
+    src/capture/tr_capture_displays.c
+    src/tr_settings.c
+    src/tr_proc.c
+    src/tr_json.c
+    ${TR_WL_GENERATED_SRCS}
+    ${TR_WL_GENERATED_HDRS}
+  )
+  target_include_directories(portal_smoke PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_BINARY_DIR}"
+  )
+  target_compile_definitions(portal_smoke PRIVATE _GNU_SOURCE)
+  target_compile_options(portal_smoke PRIVATE -Wall -Wextra -Werror $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>)
+  target_link_libraries(portal_smoke PRIVATE PkgConfig::WAYLAND_CLIENT PkgConfig::PIPEWIRE PkgConfig::LIBSYSTEMD dl pthread m)
 
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)

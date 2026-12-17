@@ -1,5 +1,5 @@
 [Unit]
-Description=TailRemote Native Linux/Omarchy Host
+Description=TailRemote Native Linux Host (Hyprland/Omarchy, KDE Plasma via xdg-desktop-portal)
 Documentation=https://github.com/LewisOrton/tailremote
 After=graphical-session.target pipewire.service wireplumber.service
 PartOf=graphical-session.target
@@ -13,4 +13,4 @@ TimeoutStopSec=5
 NoNewPrivileges=yes
 
 [Install]
-WantedBy=hyprland-session.target
+WantedBy=graphical-session.target

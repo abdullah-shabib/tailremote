@@ -1,4 +1,6 @@
 #include "tr_input_wayland_internal.h"
+#include "portal/tr_portal.h"
+#include "tr_capture.h"
 /* Linux evdev mouse button codes (<linux/input-event-codes.h>) */
 enum {
     TR_BTN_LEFT   = 0x110,
@@ -385,6 +387,38 @@ static const struct wl_registry_listener k_registry_listener = {
     .global_remove = registry_handle_global_remove,
 };
 
+bool tr_input_portal_resolve_locked(struct tr_input *in) {
+    uint64_t gen = tr_portal_generation();
+    if (gen == 0u || !tr_portal_input_ready()) {
+        return false;
+    }
+    if (gen == in->portal_gen && in->portal_node != 0u) {
+        return true;
+    }
+    int32_t ox = 0, oy = 0;
+    tr_display_t displays[TR_INPUT_MAX_OUTPUTS];
+    int n = tr_capture_list_displays(displays, TR_INPUT_MAX_OUTPUTS);
+    for (int i = 0; i < n; ++i) {
+        bool match = in->target_output_name[0]
+                         ? strcmp(displays[i].id, in->target_output_name) == 0
+                         : displays[i].primary;
+        if (match) {
+            ox = displays[i].x;
+            oy = displays[i].y;
+            break;
+        }
+    }
+    tr_portal_stream_t ps;
+    if (!tr_portal_pick_stream(ox, oy, &ps) || ps.width <= 0 || ps.height <= 0) {
+        return false;
+    }
+    in->portal_node = ps.node_id;
+    in->portal_w = (double)ps.width;
+    in->portal_h = (double)ps.height;
+    in->portal_gen = gen;
+    return true;
+}
+
 tr_input_t *tr_input_create_for_display(const char *display_id) {
     struct tr_input *in = (struct tr_input *)calloc(1, sizeof(*in));
     if (!in) {
@@ -417,6 +451,7 @@ tr_input_t *tr_input_create_for_display(const char *display_id) {
 
     tr_xkb_init(&in->xkb);
     tr_input_hypr_init(&in->hypr);
+    in->portal = tr_portal_backend_active();
 
     wl_registry_add_listener(in->registry, &k_registry_listener, in);
     tr_input_sync_events_locked(in, true, false);
@@ -463,6 +498,7 @@ void tr_input_set_output(tr_input_t *in, const char *display_id) {
     } else {
         in->target_output_name[0] = '\0';
     }
+    in->portal_gen = 0u;
     if (in->display) {
         tr_input_sync_events_locked(in, true, false);
         in->outputs_dirty = false;
@@ -561,6 +597,14 @@ void tr_input_mouse_move(tr_input_t *in, double norm_x, double norm_y) {
     const uint32_t y = (uint32_t)(norm_y * 65535.0 + 0.5);
 
     pthread_mutex_lock(&in->lock);
+    if (in->portal) {
+        if (tr_input_portal_resolve_locked(in)) {
+            tr_portal_pointer_motion_abs(in->portal_node, norm_x * in->portal_w,
+                                         norm_y * in->portal_h);
+        }
+        pthread_mutex_unlock(&in->lock);
+        return;
+    }
     tr_input_sync_events_locked(in, false, false);
     if (in->vptr && in->display) {
         zwlr_virtual_pointer_v1_motion_absolute(in->vptr, tr_input_now_ms(), x, y, 65535u, 65535u);
@@ -581,6 +625,17 @@ void tr_input_mouse_button(tr_input_t *in, uint32_t button_index, bool down) {
     }
 
     pthread_mutex_lock(&in->lock);
+    if (in->portal) {
+        const uint32_t bit = 1u << button_index;
+        if (down) {
+            in->held_buttons |= bit;
+        } else {
+            in->held_buttons &= ~bit;
+        }
+        tr_portal_pointer_button((int32_t)code, down);
+        pthread_mutex_unlock(&in->lock);
+        return;
+    }
     tr_input_sync_events_locked(in, false, false);
     if (in->vptr && in->display) {
         const uint32_t bit = 1u << button_index;
@@ -617,6 +672,11 @@ void tr_input_mouse_wheel(tr_input_t *in, double dx, double dy) {
     if (dy >  10000.0) dy =  10000.0;
 
     pthread_mutex_lock(&in->lock);
+    if (in->portal) {
+        tr_portal_pointer_axis(dx, dy);
+        pthread_mutex_unlock(&in->lock);
+        return;
+    }
     tr_input_sync_events_locked(in, false, false);
     if (in->vptr && in->display) {
         const uint32_t ts = tr_input_now_ms();
@@ -643,6 +703,32 @@ void tr_input_release_all(tr_input_t *in) {
     }
 
     pthread_mutex_lock(&in->lock);
+    if (in->portal) {
+        for (uint32_t idx = 0; idx <= 4u; ++idx) {
+            if (in->held_buttons & (1u << idx)) {
+                const uint32_t code = dom_button_to_evdev(idx);
+                if (code != 0) {
+                    tr_portal_pointer_button((int32_t)code, false);
+                }
+            }
+        }
+        in->held_buttons = 0;
+        for (uint32_t keycode = 0; keycode < 256u; ++keycode) {
+            if (tr_input_key_bitset_get(in->pressed_keys, keycode)) {
+                tr_portal_keyboard_keycode((int32_t)keycode, false);
+                tr_input_key_bitset_set(in->pressed_keys, keycode, false);
+            }
+            if (in->portal_synth[keycode]) {
+                if (in->portal_synth[keycode] & TR_MOD_SHIFT) tr_portal_keyboard_keycode(TR_KEY_LEFTSHIFT, false);
+                if (in->portal_synth[keycode] & TR_MOD_CTRL)  tr_portal_keyboard_keycode(TR_KEY_LEFTCTRL, false);
+                if (in->portal_synth[keycode] & TR_MOD_ALT)   tr_portal_keyboard_keycode(TR_KEY_LEFTALT, false);
+                if (in->portal_synth[keycode] & TR_MOD_META)  tr_portal_keyboard_keycode(TR_KEY_LEFTMETA, false);
+                in->portal_synth[keycode] = 0;
+            }
+        }
+        pthread_mutex_unlock(&in->lock);
+        return;
+    }
     if (in->display) {
         const uint32_t ts = tr_input_now_ms();
         bool need_flush = false;
@@ -690,6 +776,11 @@ void tr_input_release_all(tr_input_t *in) {
 
 void tr_input_set_idle_inhibit(tr_input_t *in, bool active) {
     if (!in) {
+        return;
+    }
+    if (in->portal) {
+        /* An idle-inhibitor needs a visible surface; KDE/GNOME honour the ScreenSaver API. */
+        tr_portal_set_screensaver_inhibit(active);
         return;
     }
 

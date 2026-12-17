@@ -66,7 +66,10 @@ typedef struct {
     struct wl_buffer *wl_buf;
 } dmabuf_buf_t;
 
+struct tr_capture_portal;
+
 struct tr_capture {
+    struct tr_capture_portal *portal; /* non-NULL: xdg-desktop-portal backend */
     char         display_id[64];
     int          target_fps;
     tr_frame_cb  on_frame;
