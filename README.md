@@ -10,8 +10,8 @@
 > curl -fsSL https://raw.githubusercontent.com/abdullah-shabib/tailremote/kde-support/install-kde.sh | bash
 > ```
 >
-> The script installs the dependencies, builds and installs the `tailremote` package, connects Tailscale,
-> asks KDE once for screen-sharing permission and starts TailRemote at every login. Run it again to update.
+> The script installs the dependencies, builds and installs the `tailremote` package, walks you through
+> Tailscale sign-in and turning on Tailscale HTTPS if needed, asks KDE once for screen-sharing permission and starts TailRemote at every login. Run it again to update.
 > Known KDE limitations: no headless virtual display, and dropping files onto a specific window isn't supported.
 
 <div align="center">

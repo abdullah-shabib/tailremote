@@ -19,9 +19,11 @@ warn() { printf '%s!!  %s%s\n' "$yellow" "$*" "$reset"; }
 die()  { printf '%sxx  %s%s\n' "$red" "$*" "$reset" >&2; exit 1; }
 
 # Ask a yes/no question on the terminal even when this script is piped from curl.
+have_tty() { { : </dev/tty; } 2>/dev/null; }
+
 ask_yes() {
     local reply
-    [[ -r /dev/tty ]] || return 0
+    have_tty || return 0
     read -r -p "$1 [Y/n] " reply </dev/tty || return 0
     [[ -z "$reply" || "$reply" =~ ^[Yy] ]]
 }
@@ -81,6 +83,30 @@ if [[ "$ts_json" != *'"BackendState": "Running"'* ]]; then
 fi
 # Lets TailRemote publish its HTTPS address on your tailnet without sudo.
 sudo tailscale set --operator="$USER"
+
+# TailRemote's address is https://<this-pc>.<tailnet>.ts.net:7443, which only
+# works once the tailnet has HTTPS certificates turned on (off on some accounts).
+has_https() {
+    tailscale status --json 2>/dev/null |
+        python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("CertDomains") else 1)' 2>/dev/null
+}
+if has_https; then
+    echo "Tailscale HTTPS is on."
+else
+    warn "HTTPS is turned off for your Tailscale network, and TailRemote's address needs it."
+    echo "  1. Open https://login.tailscale.com/admin/dns in a browser."
+    echo "  2. Make sure MagicDNS is enabled, then click 'Enable HTTPS' under HTTPS Certificates."
+    if have_tty; then
+        while ! has_https; do
+            read -r -p "Press Enter once it's on (or type 'skip' to do it later): " reply </dev/tty || break
+            [[ "$reply" == skip ]] && break
+            # The change reaches this PC within a few seconds.
+            for _ in $(seq 1 20); do has_https && break; sleep 0.5; done
+            has_https || warn "Tailscale doesn't report HTTPS yet. Check the setting, then press Enter to try again."
+        done
+        has_https && echo "Tailscale HTTPS is on."
+    fi
+fi
 
 # --- Screen-sharing permission ----------------------------------------------
 step "Screen sharing and remote control permission"
