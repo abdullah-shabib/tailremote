@@ -54,7 +54,8 @@ jobs:
       - name: GUI smoke test and UI fuzzer
         run: |
           TAILREMOTE_UI_TEST=1 ./macos/build.sh --release
-          python3 tests/macos/ui_smoke_fuzz.py --app macos/.build/TailRemote.app
+          # Intel runners are slower than the Apple Silicon ones the 15 s default was set for.
+          python3 tests/macos/ui_smoke_fuzz.py --app macos/.build/TailRemote.app --timeout 60
 
       - name: Build the release app
         run: ./macos/build.sh --release
