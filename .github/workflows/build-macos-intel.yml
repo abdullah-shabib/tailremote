@@ -42,6 +42,14 @@ jobs:
           VER=$(xcodebuild -version | tr '\n' '-' | tr -cs 'A-Za-z0-9._-' '_')
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
 
+      - name: Set the app version from CHANGELOG.md
+        run: |
+          VERSION=$(sed -nE 's/^## v([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CHANGELOG.md | head -n 1)
+          [[ -n "$VERSION" ]] || { echo "::error::No version found in CHANGELOG.md"; exit 1; }
+          echo "Version: $VERSION"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" macos/Packaging/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $VERSION" macos/Packaging/Info.plist
+
       - name: Cache Mbed TLS (macOS x86_64)
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
