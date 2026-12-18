@@ -8,10 +8,29 @@ import VideoToolbox
 
 final class TailRTCBackend: MediaTransportBackend {
     static let supportedCodecs: [String] = {
-        if VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC) {
+        if canStreamHEVC {
             return ["H265", "H264"]
         }
         return ["H264"]
+    }()
+
+    /// HEVC needs a hardware HEVC *encoder*, not just a decoder. Every Apple
+    /// Silicon Mac has one; older Intel Macs can decode HEVC but not encode it,
+    /// and a session that asks for HEVC there would fail instead of using H.264.
+    static let canStreamHEVC: Bool = {
+        guard VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC) else { return false }
+        let spec = [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true] as CFDictionary
+        var encoderID: CFString?
+        var properties: CFDictionary?
+        let status = VTCopySupportedPropertyDictionaryForEncoder(
+            width: 1920,
+            height: 1080,
+            codecType: kCMVideoCodecType_HEVC,
+            encoderSpecification: spec,
+            encoderIDOut: &encoderID,
+            supportedPropertiesOut: &properties
+        )
+        return status == noErr
     }()
 
     let kind: MediaTransportBackendKind = .tailrtc
@@ -475,9 +494,9 @@ final class TailRTCSession: MediaTransportSession {
         let preferredRaw = (options.preferredCodec ?? "H264").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         let wantHEVC: Bool
         if requestedRaw == "H265" || requestedRaw == "HEVC" {
-            wantHEVC = VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)
+            wantHEVC = Self.canStreamHEVC
         } else if requestedRaw == "AUTO" && (preferredRaw == "H265" || preferredRaw == "HEVC") {
-            wantHEVC = VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)
+            wantHEVC = Self.canStreamHEVC
         } else {
             wantHEVC = false
         }

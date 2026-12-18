@@ -1,0 +1,103 @@
+# Builds TailRemote for Intel Macs (x86_64) on an Intel runner, checks that it
+# launches, and publishes it as the "macos-intel-latest" release that
+# install-mac-intel.sh downloads. The app is ad-hoc signed (not notarized).
+name: Build macOS (Intel)
+
+on:
+  push:
+    branches: [kde-support]
+    paths:
+      - 'macos/**'
+      - 'tailrtc/**'
+      - 'web/**'
+      - 'scripts/minify-web.py'
+      - 'tests/macos/**'
+      - 'install-mac-intel.sh'
+      - '.github/workflows/build-macos-intel.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-macos-intel
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Select newest stable Xcode
+        id: xcode
+        run: |
+          BEST=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -viE 'beta|rc' | sort -V | tail -n 1 || true)
+          if [[ -n "$BEST" && -d "$BEST/Contents/Developer" ]]; then
+            sudo xcode-select -s "$BEST/Contents/Developer"
+          fi
+          uname -m
+          xcodebuild -version
+          swiftc --version
+          VER=$(xcodebuild -version | tr '\n' '-' | tr -cs 'A-Za-z0-9._-' '_')
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Mbed TLS (macOS x86_64)
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: tailrtc/.deps/mbedtls-min
+          key: mbedtls-macos-${{ runner.arch }}-${{ steps.xcode.outputs.version }}-${{ hashFiles('tailrtc/scripts/build_mbedtls_min.sh', 'tailrtc/third_party/mbedtls_tailrtc_config.h', 'tailrtc/third_party/apple_alt/**') }}
+
+      - name: Build Mbed TLS
+        run: ./tailrtc/scripts/build_mbedtls_min.sh
+
+      - name: GUI smoke test and UI fuzzer
+        run: |
+          TAILREMOTE_UI_TEST=1 ./macos/build.sh --release
+          python3 tests/macos/ui_smoke_fuzz.py --app macos/.build/TailRemote.app
+
+      - name: Build the release app
+        run: ./macos/build.sh --release
+
+      - name: Check the app is an Intel build and runs
+        run: |
+          BIN=macos/.build/TailRemote.app/Contents/MacOS/TailRemote
+          ARCHS=$(lipo -archs "$BIN")
+          echo "Architectures: $ARCHS"
+          [[ "$ARCHS" == *x86_64* ]] || { echo "::error::Not an x86_64 binary"; exit 1; }
+          codesign --verify --deep --strict macos/.build/TailRemote.app
+          # CLI commands run without opening the GUI; alarm guards against a hang.
+          perl -e 'alarm 30; exec @ARGV' "$BIN" help
+          perl -e 'alarm 30; exec @ARGV' "$BIN" status || true
+
+      - name: Package
+        id: pkg
+        run: |
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" macos/Packaging/Info.plist)
+          mkdir -p dist
+          ditto -c -k --sequesterRsrc --keepParent macos/.build/TailRemote.app dist/TailRemote-macos-x86_64.zip
+          (cd dist && shasum -a 256 TailRemote-macos-x86_64.zip > TailRemote-macos-x86_64.zip.sha256)
+          cat dist/TailRemote-macos-x86_64.zip.sha256
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: TailRemote-macos-x86_64
+          path: dist/*
+
+      - name: Publish the macos-intel-latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG=macos-intel-latest
+          NOTES="TailRemote ${{ steps.pkg.outputs.version }} for Intel Macs, built from ${GITHUB_SHA::7} on the kde-support branch of this unofficial fork.
+          Ad-hoc signed, not notarized by Apple. Install with:
+          curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/kde-support/install-mac-intel.sh | bash"
+          git tag -f "$TAG" "$GITHUB_SHA"
+          git push -f origin "refs/tags/$TAG"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "TailRemote for Intel Macs (latest)" --notes "$NOTES" --prerelease
+          else
+            gh release create "$TAG" --title "TailRemote for Intel Macs (latest)" --notes "$NOTES" --prerelease
+          fi
+          gh release upload "$TAG" dist/TailRemote-macos-x86_64.zip dist/TailRemote-macos-x86_64.zip.sha256 --clobber

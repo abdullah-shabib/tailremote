@@ -13,6 +13,16 @@
 > The script installs the dependencies, builds and installs the `tailremote` package, walks you through
 > Tailscale sign-in and turning on Tailscale HTTPS if needed, asks KDE once for screen-sharing permission and starts TailRemote at every login. Run it again to update.
 > Known KDE limitations: no headless virtual display, and dropping files onto a specific window isn't supported.
+>
+> **Intel Macs:** the official app is Apple Silicon only. This fork builds an Intel (x86_64) version on GitHub Actions
+> ([latest build](https://github.com/abdullah-shabib/tailremote/releases/tag/macos-intel-latest)). Install it with:
+>
+> ```bash
+> curl -fsSL https://raw.githubusercontent.com/abdullah-shabib/tailremote/kde-support/install-mac-intel.sh | bash
+> ```
+>
+> It's ad-hoc signed rather than notarized by Apple, so after an update macOS may need Screen Recording and
+> Accessibility granted again. Older Intel Macs without a hardware HEVC encoder stream in H.264.
 
 <div align="center">
 

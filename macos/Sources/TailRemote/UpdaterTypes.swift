@@ -75,7 +75,9 @@ struct UpdateManifest: Sendable {
         #if arch(arm64)
         return platforms["macos-arm64"] ?? platforms["macos"]
         #else
-        return platforms["macos-x86_64"] ?? platforms["macos"]
+        // The generic "macos" asset is the Apple Silicon build; installing it
+        // on an Intel Mac would leave an app that can't launch.
+        return platforms["macos-x86_64"]
         #endif
     }
 }
