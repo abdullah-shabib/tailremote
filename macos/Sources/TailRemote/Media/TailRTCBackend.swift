@@ -8,7 +8,7 @@ import VideoToolbox
 
 final class TailRTCBackend: MediaTransportBackend {
     static let supportedCodecs: [String] = {
-        if canStreamHEVC {
+        if TailRTCBackend.canStreamHEVC {
             return ["H265", "H264"]
         }
         return ["H264"]
@@ -494,9 +494,9 @@ final class TailRTCSession: MediaTransportSession {
         let preferredRaw = (options.preferredCodec ?? "H264").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         let wantHEVC: Bool
         if requestedRaw == "H265" || requestedRaw == "HEVC" {
-            wantHEVC = Self.canStreamHEVC
+            wantHEVC = TailRTCBackend.canStreamHEVC
         } else if requestedRaw == "AUTO" && (preferredRaw == "H265" || preferredRaw == "HEVC") {
-            wantHEVC = Self.canStreamHEVC
+            wantHEVC = TailRTCBackend.canStreamHEVC
         } else {
             wantHEVC = false
         }
